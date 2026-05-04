@@ -1,0 +1,13 @@
+{
+  "name": "weather-monitor",
+  "version": "1.0.0",
+  "description": "WebSocket weather monitoring server",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "socket.io": "^4.6.1"
+  }
+}

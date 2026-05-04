@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Моніторинг Погоди</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Playfair+Display:wght@400;700;900&display=swap" rel="stylesheet" />
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --sky: #e8f4f8;
+      --sky2: #d0e8f4;
+      --deep: #1a3a5c;
+      --mid: #2d6a9f;
+      --light: #5da8d9;
+      --accent: #ff6b35;
+      --card: rgba(255,255,255,0.85);
+      --card-border: rgba(45,106,159,0.18);
+      --text: #1a2c3d;
+      --muted: #5a7a92;
+      --font-head: 'Playfair Display', serif;
+      --font-mono: 'DM Mono', monospace;
+      --green: #1a7a4a;
+      --red: #c0392b;
+      --shadow: 0 4px 24px rgba(26,58,92,0.10);
+    }
+
+    body {
+      background: linear-gradient(160deg, #c5dff0 0%, #e8f4fb 40%, #f0f8ff 100%);
+      min-height: 100vh;
+      font-family: var(--font-mono);
+      color: var(--text);
+      position: relative;
+    }
+
+    /* Atmospheric clouds bg */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(ellipse 600px 200px at 10% 20%, rgba(255,255,255,0.5) 0%, transparent 70%),
+        radial-gradient(ellipse 400px 150px at 80% 10%, rgba(255,255,255,0.4) 0%, transparent 70%),
+        radial-gradient(ellipse 500px 180px at 60% 70%, rgba(255,255,255,0.3) 0%, transparent 70%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .wrapper {
+      position: relative;
+      z-index: 1;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 24px 60px;
+    }
+
+    /* HEADER */
+    header {
+      padding: 36px 0 28px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .logo-area h1 {
+      font-family: var(--font-head);
+      font-size: 38px;
+      font-weight: 900;
+      color: var(--deep);
+      letter-spacing: -1px;
+      line-height: 1;
+    }
+
+    .logo-area h1 span { color: var(--mid); }
+
+    .logo-area p {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      margin-top: 6px;
+    }
+
+    #conn-badge {
+      font-size: 12px;
+      padding: 6px 14px;
+      border-radius: 20px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.3s;
+    }
+
+    #conn-badge .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #ccc;
+      transition: background 0.3s;
+    }
+
+    #conn-badge.connected .dot { background: var(--green); box-shadow: 0 0 6px rgba(26,122,74,0.5); }
+    #conn-badge.connected { border-color: rgba(26,122,74,0.3); }
+    #conn-badge.disconnected .dot { background: var(--red); }
+
+    /* CONTROLS */
+    .controls-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 28px;
+      margin-top: 28px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(8px);
+    }
+
+    .controls-title {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+
+    .controls-row {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      align-items: flex-end;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    select, input[type="range"] {
+      font-family: var(--font-mono);
+    }
+
+    select {
+      background: #f0f7fc;
+      border: 1.5px solid var(--card-border);
+      color: var(--text);
+      font-size: 14px;
+      padding: 10px 36px 10px 14px;
+      border-radius: 8px;
+      appearance: none;
+      outline: none;
+      cursor: pointer;
+      min-width: 180px;
+      transition: border-color 0.2s;
+    }
+
+    select:focus { border-color: var(--mid); }
+
+    .select-wrap { position: relative; }
+    .select-wrap::after {
+      content: '▾';
+      position: absolute;
+      right: 12px; top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      font-size: 13px;
+      pointer-events: none;
+    }
+
+    .range-field { flex: 0 0 200px; }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 4px;
+      background: linear-gradient(90deg, var(--mid) 0%, var(--sky2) 100%);
+      border-radius: 4px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      background: var(--mid);
+      box-shadow: 0 2px 8px rgba(45,106,159,0.4);
+      border: 2px solid #fff;
+    }
+
+    .range-display {
+      font-size: 13px;
+      color: var(--mid);
+      font-weight: 500;
+    }
+
+    .btn-group { display: flex; gap: 10px; }
+
+    .btn {
+      padding: 10px 22px;
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      border: none;
+      transition: all 0.15s;
+      letter-spacing: 0.5px;
+    }
+
+    .btn-primary {
+      background: var(--mid);
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(45,106,159,0.3);
+    }
+
+    .btn-primary:hover { background: var(--deep); transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+    .btn-stop {
+      background: transparent;
+      color: var(--red);
+      border: 1.5px solid var(--red);
+    }
+
+    .btn-stop:hover { background: rgba(192,57,43,0.07); }
+    .btn-stop:disabled { opacity: 0.3; cursor: not-allowed; }
+
+    /* MAIN WEATHER DISPLAY */
+    #weather-display { margin-top: 28px; }
+
+    .city-hero {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(8px);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      position: relative;
+      overflow: hidden;
+      opacity: 0;
+      transform: translateY(16px);
+      transition: opacity 0.4s, transform 0.4s;
+    }
+
+    .city-hero.visible { opacity: 1; transform: translateY(0); }
+
+    .city-hero::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--light), var(--mid), var(--deep));
+    }
+
+    .weather-left .city-name {
+      font-family: var(--font-head);
+      font-size: 36px;
+      font-weight: 700;
+      color: var(--deep);
+      margin-bottom: 4px;
+    }
+
+    .weather-left .precip {
+      font-size: 15px;
+      color: var(--mid);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .weather-right { text-align: right; }
+
+    .main-temp {
+      font-family: var(--font-head);
+      font-size: 72px;
+      font-weight: 900;
+      color: var(--deep);
+      line-height: 1;
+    }
+
+    .feels-like {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* METRICS GRID */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .metric-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(6px);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.3s, transform 0.3s, border-color 0.3s;
+    }
+
+    .metric-card.visible { opacity: 1; transform: translateY(0); }
+    .metric-card:hover { border-color: var(--light); }
+
+    .metric-icon { font-size: 26px; margin-bottom: 10px; }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+
+    .metric-value {
+      font-family: var(--font-head);
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--deep);
+      transition: color 0.3s;
+    }
+
+    .metric-value.updated { color: var(--accent); }
+
+    .metric-unit {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+    }
+
+    /* HISTORY LOG */
+    .history-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(6px);
+    }
+
+    .history-title {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .history-count {
+      background: var(--mid);
+      color: #fff;
+      font-size: 10px;
+      padding: 2px 8px;
+      border-radius: 10px;
+    }
+
+    .history-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .history-table th {
+      text-align: left;
+      padding: 6px 10px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--card-border);
+      font-weight: 400;
+      letter-spacing: 0.5px;
+    }
+
+    .history-table td {
+      padding: 8px 10px;
+      border-bottom: 1px solid rgba(45,106,159,0.07);
+    }
+
+    .history-table tr:first-child td { color: var(--accent); font-weight: 500; }
+    .history-table tr:hover td { background: rgba(93,168,217,0.05); }
+
+    /* STATUS BAR */
+    .status-bar {
+      margin-top: 16px;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pulse {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--mid);
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--muted);
+    }
+
+    .empty-state .icon { font-size: 56px; margin-bottom: 16px; }
+    .empty-state p { font-size: 14px; line-height: 1.7; }
+
+    footer {
+      margin-top: 60px;
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 1px;
+    }
+
+    @media (max-width: 600px) {
+      .city-hero { flex-direction: column; align-items: flex-start; gap: 16px; }
+      .weather-right { text-align: left; }
+      .main-temp { font-size: 52px; }
+      .controls-row { flex-direction: column; }
+      .range-field { flex: none; width: 100%; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrapper">
+  <header>
+    <div class="logo-area">
+      <h1>Погода<span>Live</span></h1>
+      <p>WebSocket · Real-time Monitor</p>
+    </div>
+    <div id="conn-badge" class="disconnected">
+      <div class="dot"></div>
+      <span id="conn-text">Відключено</span>
+    </div>
+  </header>
+
+  <div class="controls-card">
+    <div class="controls-title">// Налаштування моніторингу</div>
+    <div class="controls-row">
+      <div class="field">
+        <label>Населений пункт</label>
+        <div class="select-wrap">
+          <select id="city-select">
+            <option value="">Завантаження...</option>
+          </select>
+        </div>
+      </div>
+      <div class="field range-field">
+        <label>Інтервал оновлення: <span id="interval-display" class="range-display">5 с</span></label>
+        <input type="range" id="interval-range" min="2" max="30" value="5" step="1" />
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" id="btn-start" disabled>▶ Запустити</button>
+        <button class="btn btn-stop" id="btn-stop" disabled>■ Зупинити</button>
+      </div>
+    </div>
+    <div class="status-bar" id="status-bar">
+      <div class="pulse" id="pulse-dot" style="display:none"></div>
+      <span id="status-text">Очікування підключення...</span>
+    </div>
+  </div>
+
+  <div id="weather-display">
+    <div class="empty-state" id="empty-state">
+      <div class="icon">⛅</div>
+      <p>Оберіть населений пункт та натисніть <strong>Запустити</strong><br>для отримання даних погоди в реальному часі</p>
+    </div>
+  </div>
+
+  <footer>WEBSOCKET WEATHER MONITOR · BACKEND SYSTEMS LAB · ДАНІ ЗГЕНЕРОВАНІ ВИПАДКОВО</footer>
+</div>
+
+<script>
+  const socket = io();
+
+  const citySelect = document.getElementById('city-select');
+  const intervalRange = document.getElementById('interval-range');
+  const intervalDisplay = document.getElementById('interval-display');
+  const btnStart = document.getElementById('btn-start');
+  const btnStop = document.getElementById('btn-stop');
+  const connBadge = document.getElementById('conn-badge');
+  const connText = document.getElementById('conn-text');
+  const statusText = document.getElementById('status-text');
+  const pulseEl = document.getElementById('pulse-dot');
+  const displayEl = document.getElementById('weather-display');
+
+  let history = [];
+  let isMonitoring = false;
+  let updateCount = 0;
+
+  intervalRange.addEventListener('input', () => {
+    intervalDisplay.textContent = intervalRange.value + ' с';
+  });
+
+  // Socket events
+  socket.on('connect', () => {
+    connBadge.className = 'connected';
+    connText.textContent = 'Підключено';
+    setStatus('З\'єднання встановлено');
+    btnStart.disabled = false;
+  });
+
+  socket.on('disconnect', () => {
+    connBadge.className = 'disconnected';
+    connText.textContent = 'Відключено';
+    setStatus('З\'єднання розірвано');
+    btnStart.disabled = true;
+    btnStop.disabled = true;
+    isMonitoring = false;
+    pulseEl.style.display = 'none';
+  });
+
+  socket.on('cities', (cities) => {
+    citySelect.innerHTML = cities.map(c => `<option value="${c}">${c}</option>`).join('');
+    btnStart.disabled = false;
+  });
+
+  socket.on('status', ({ message }) => setStatus(message));
+
+  socket.on('weather_update', (data) => {
+    updateCount++;
+    history.unshift(data);
+    if (history.length > 10) history.pop();
+    renderWeather(data);
+    setStatus(`Оновлення #${updateCount} · ${new Date(data.timestamp).toLocaleTimeString('uk-UA')}`);
+  });
+
+  function setStatus(msg) {
+    statusText.textContent = msg;
+  }
+
+  btnStart.addEventListener('click', () => {
+    const city = citySelect.value;
+    const intervalSec = parseInt(intervalRange.value);
+    if (!city) return;
+
+    history = [];
+    updateCount = 0;
+    isMonitoring = true;
+    pulseEl.style.display = 'block';
+    btnStop.disabled = false;
+    btnStart.textContent = '↺ Перезапустити';
+    socket.emit('subscribe', { city, intervalSec });
+    setStatus(`Підписано на ${city}, оновлення кожні ${intervalSec}с`);
+  });
+
+  btnStop.addEventListener('click', () => {
+    isMonitoring = false;
+    pulseEl.style.display = 'none';
+    btnStop.disabled = true;
+    btnStart.textContent = '▶ Запустити';
+    socket.emit('unsubscribe');
+    setStatus('Моніторинг зупинено');
+  });
+
+  // Precipitation icons
+  const PRECIP_ICON = {
+    'Ясно': '☀️', 'Хмарно': '☁️', 'Легкий дощ': '🌦️',
+    'Дощ': '🌧️', 'Гроза': '⛈️', 'Сніг': '🌨️',
+    'Мокрий сніг': '🌧️', 'Туман': '🌫️'
+  };
+
+  function renderWeather(data) {
+    const icon = PRECIP_ICON[data.precipitation] || '🌡️';
+    const emptyState = document.getElementById('empty-state');
+    if (emptyState) emptyState.remove();
+
+    let html = `
+      <div class="city-hero" id="city-hero">
+        <div class="weather-left">
+          <div class="city-name">${data.city}</div>
+          <div class="precip">${icon} ${data.precipitation}</div>
+        </div>
+        <div class="weather-right">
+          <div class="main-temp">${data.temperature > 0 ? '+' : ''}${data.temperature}°</div>
+          <div class="feels-like">Відчувається як ${data.feels_like > 0 ? '+' : ''}${data.feels_like}°</div>
+        </div>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-card" id="mc-wind">
+          <div class="metric-icon">💨</div>
+          <div class="metric-label">Швидкість вітру</div>
+          <div class="metric-value" id="mv-wind">${data.wind_speed}</div>
+          <div class="metric-unit">м/с</div>
+        </div>
+        <div class="metric-card" id="mc-pressure">
+          <div class="metric-icon">🔵</div>
+          <div class="metric-label">Тиск</div>
+          <div class="metric-value" id="mv-pressure">${data.pressure}</div>
+          <div class="metric-unit">мм рт. ст.</div>
+        </div>
+        <div class="metric-card" id="mc-humidity">
+          <div class="metric-icon">💧</div>
+          <div class="metric-label">Вологість</div>
+          <div class="metric-value" id="mv-humidity">${data.humidity}</div>
+          <div class="metric-unit">%</div>
+        </div>
+        <div class="metric-card" id="mc-precip">
+          <div class="metric-icon">🌡️</div>
+          <div class="metric-label">Опади</div>
+          <div class="metric-value" style="font-size:16px;padding-top:4px" id="mv-precip">${data.precipitation}</div>
+          <div class="metric-unit">${icon}</div>
+        </div>
+      </div>
+
+      <div class="history-card">
+        <div class="history-title">
+          <span>// Журнал спостережень</span>
+          <span class="history-count">${history.length} записів</span>
+        </div>
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Час</th>
+              <th>Темп.</th>
+              <th>Вітер</th>
+              <th>Тиск</th>
+              <th>Вологість</th>
+              <th>Опади</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${history.map((h, i) => `
+              <tr>
+                <td>${new Date(h.timestamp).toLocaleTimeString('uk-UA')}</td>
+                <td>${h.temperature > 0 ? '+' : ''}${h.temperature}°C</td>
+                <td>${h.wind_speed} м/с</td>
+                <td>${h.pressure} мм</td>
+                <td>${h.humidity}%</td>
+                <td>${PRECIP_ICON[h.precipitation] || ''} ${h.precipitation}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    displayEl.innerHTML = html;
+
+    // Animate in
+    requestAnimationFrame(() => {
+      document.getElementById('city-hero')?.classList.add('visible');
+      document.querySelectorAll('.metric-card').forEach((el, i) => {
+        setTimeout(() => el.classList.add('visible'), i * 60);
+      });
+    });
+  }
+</script>
+</body>
+</html>
